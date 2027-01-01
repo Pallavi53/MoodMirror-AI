@@ -3,7 +3,9 @@ import requests
 import json
 import re
 
-# ---------------- CONFIGURATION ----------------
+# =====================================================
+# CONFIGURATION
+# =====================================================
 
 st.set_page_config(
     page_title="MoodMirror AI",
@@ -11,96 +13,97 @@ st.set_page_config(
     layout="centered"
 )
 
-API_URL = "https://router.huggingface.co/v1/chat/completions"
-MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
+API_URL = (
+    "https://generativelanguage.googleapis.com/"
+    "v1beta/models/gemini-3.5-flash-lite:generateContent"
+)
 
-# ---------------- CUSTOM STYLING ----------------
+# =====================================================
+# CUSTOM CSS
+# =====================================================
 
 st.markdown("""
 <style>
-    .stApp {
-        background: linear-gradient(135deg, #faf7ff, #f0eaff);
-    }
 
-    .main-title {
-        text-align: center;
-        font-size: 45px;
-        font-weight: 800;
-        color: #7551a6;
-    }
+.stApp {
+    background: linear-gradient(135deg, #faf7ff, #f1eaff);
+}
 
-    .subtitle {
-        text-align: center;
-        color: #777;
-        font-size: 16px;
-        margin-bottom: 30px;
-    }
+.main-title {
+    text-align: center;
+    font-size: 48px;
+    font-weight: 800;
+    color: #7952a5;
+}
 
-    .result-box {
-        background: white;
-        padding: 25px;
-        border-radius: 18px;
-        border: 1px solid #e6dafa;
-        margin-top: 15px;
-        font-size: 20px;
-    }
+.subtitle {
+    text-align: center;
+    color: #777;
+    font-size: 16px;
+    margin-bottom: 25px;
+}
 
-    .stButton button {
-        background-color: #8964b5;
-        color: white;
-        border-radius: 12px;
-        border: none;
-        width: 100%;
-        padding: 10px;
-        font-weight: bold;
-    }
+.result-box {
+    background: white;
+    padding: 22px;
+    border-radius: 16px;
+    border: 1px solid #e5d8f5;
+    font-size: 19px;
+    color: #49365e;
+    margin: 15px 0;
+}
 
-    .stButton button:hover {
-        background-color: #704a9d;
-        color: white;
-    }
+.stButton button {
+    background-color: #8964b5;
+    color: white;
+    border-radius: 12px;
+    border: none;
+    width: 100%;
+    font-weight: bold;
+}
+
+.stButton button:hover {
+    background-color: #704a9d;
+    color: white;
+}
+
 </style>
 """, unsafe_allow_html=True)
 
 
-# ---------------- AI ENGINE ----------------
+# =====================================================
+# GEMINI AI ENGINE
+# =====================================================
 
 def ask_ai(prompt):
 
     try:
-        token = st.secrets["HF_TOKEN"]
+        api_key = st.secrets["GEMINI_API_KEY"]
 
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json"
+    except KeyError:
+        return None, "Gemini API key is missing."
+
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key
+    }
+
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": prompt}
+                ]
+            }
+        ],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 700
         }
+    }
 
-        payload = {
-            "model": MODEL,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": """
-                    You are MoodMirror, an expert in understanding
-                    Telugu, Tenglish (Telugu written in English
-                    letters), English and code-mixed conversations.
-
-                    Understand informal language, slang, spelling
-                    variations, emotions and conversational context.
-
-                    Be natural, concise and accurate.
-                    Never translate or rewrite the user's original
-                    message unless explicitly requested.
-                    """
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            "temperature": 0.4,
-            "max_tokens": 500
-        }
+    try:
 
         response = requests.post(
             API_URL,
@@ -109,33 +112,57 @@ def ask_ai(prompt):
             timeout=45
         )
 
+        if response.status_code == 429:
+            return None, "API quota exceeded. Please try again later."
+
+        if response.status_code == 403:
+            return None, "API access denied. Check your API key and project eligibility."
+
+        if response.status_code == 400:
+            return None, "Invalid API request. Please check the model configuration."
+
+        if response.status_code == 404:
+            return None, "Model not found. Check the configured Gemini model."
+
         if response.status_code != 200:
-            return f"API_ERROR: {response.status_code} - {response.text[:400]}"
+            return None, f"Gemini API error: {response.status_code} - {response.text[:300]}"
 
         result = response.json()
 
-        return result["choices"][0]["message"]["content"].strip()
+        candidates = result.get("candidates", [])
 
-    except KeyError:
-        return "SECRET_ERROR: Hugging Face token is missing."
+        if not candidates:
+            return None, "Gemini returned no response. Please try again."
+
+        parts = candidates[0].get("content", {}).get("parts", [])
+
+        if not parts:
+            return None, "Empty AI response."
+
+        return parts[0].get("text", ""), None
 
     except requests.exceptions.Timeout:
-        return "ERROR: The AI service took too long. Try again."
+        return None, "Request timed out. Please try again."
 
     except requests.exceptions.RequestException:
-        return "ERROR: Unable to connect to the AI service."
+        return None, "Unable to connect to Gemini."
 
-    except (KeyError, IndexError, ValueError):
-        return "ERROR: Unexpected response from the AI service."
+    except (ValueError, KeyError, IndexError):
+        return None, "Unexpected response from Gemini."
 
 
-def extract_json(response):
+# =====================================================
+# JSON RESPONSE HANDLER
+# =====================================================
 
-    if response.startswith("API_ERROR:") or response.startswith("ERROR:") or response.startswith("SECRET_ERROR:"):
-        st.error(response)
+def parse_response(response):
+
+    if not response:
+        st.error("No response received.")
         return None
 
     try:
+
         cleaned = re.sub(
             r"^```(?:json)?\s*|\s*```$",
             "",
@@ -146,7 +173,12 @@ def extract_json(response):
         return json.loads(cleaned)
 
     except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", response, re.DOTALL)
+
+        match = re.search(
+            r"\{.*\}",
+            response,
+            re.DOTALL
+        )
 
         if match:
             try:
@@ -154,11 +186,39 @@ def extract_json(response):
             except json.JSONDecodeError:
                 pass
 
-        st.error("Couldn't understand the AI response. Please try again.")
+        st.error("Unable to process AI response. Please try again.")
         return None
 
 
-# ---------------- HEADER ----------------
+# =====================================================
+# DISPLAY RESULT
+# =====================================================
+
+def display_result(text):
+
+    if not isinstance(text, str) or not text.strip():
+        st.error("The AI did not generate a valid message.")
+        return
+
+    st.markdown("### ✨ Your result")
+
+    st.markdown(
+        '<div class="result-box">',
+        unsafe_allow_html=True
+    )
+
+    st.write(text)
+
+    st.markdown("</div>", unsafe_allow_html=True)
+
+    st.caption("Copy your message:")
+
+    st.code(text, language=None)
+
+
+# =====================================================
+# HEADER
+# =====================================================
 
 st.markdown(
     '<div class="main-title">🪞 MoodMirror</div>',
@@ -175,7 +235,9 @@ st.markdown(
 st.markdown("---")
 
 
-# ---------------- MAIN FEATURES ----------------
+# =====================================================
+# APPLICATION TABS
+# =====================================================
 
 tab1, tab2, tab3 = st.tabs([
     "✨ Emojify Text",
@@ -184,72 +246,86 @@ tab1, tab2, tab3 = st.tabs([
 ])
 
 
-# ---------------- FEATURE 1: EMOJIFY ----------------
+# =====================================================
+# FEATURE 1: EMOJIFY TEXT
+# =====================================================
 
 with tab1:
 
-    st.subheader("✨ Give your words some emotions")
+    st.subheader("✨ Add emotions to your messages")
+
+    st.write(
+        "Type anything in Telugu, Tenglish or English. "
+        "MoodMirror will add suitable emojis without "
+        "changing your original words."
+    )
 
     text = st.text_area(
-        "Enter your message",
-        placeholder="Example: Sare le, nee istam vachinattu chesko...",
-        height=120,
+        "Your message",
+        placeholder="Sare le, nee istam vachinattu chesko...",
+        height=130,
         key="emojify_input"
     )
 
     if st.button("Emojify My Text ✨", key="emojify_btn"):
 
         if not text.strip():
-            st.warning("Please enter some text first!")
+
+            st.warning("Please enter a message first!")
 
         else:
 
+            prompt = f"""
+You are MoodMirror, an intelligent multilingual emoji assistant.
+
+Your job is to add appropriate emojis to the user's original message.
+
+LANGUAGE SUPPORT:
+- Telugu
+- Tenglish (Telugu written using English letters)
+- English
+- Mixed Telugu-English conversations.
+
+RULES:
+1. Preserve the original message EXACTLY.
+2. Never translate or paraphrase.
+3. Understand the emotional meaning and conversational context.
+4. Recognize affection, happiness, sadness, anger, frustration,
+   excitement, disappointment, teasing and sarcasm.
+5. Place emojis naturally throughout the message.
+6. Avoid excessive emojis.
+7. Do not explain anything.
+8. Return valid JSON only.
+
+JSON FORMAT:
+{{
+    "emojified_text": "original message with suitable emojis"
+}}
+
+USER MESSAGE:
+{text}
+"""
+
             with st.spinner("Understanding your emotions... 💜"):
 
-                prompt = f"""
-                Add suitable emojis naturally throughout the
-                user's original message.
+                response, error = ask_ai(prompt)
 
-                Requirements:
-                - Understand Tenglish, Telugu and English.
-                - Preserve the original words exactly.
-                - Do not translate or paraphrase.
-                - Add emojis at appropriate sentence positions.
-                - Understand emotional context, not just keywords.
-                - Handle sarcasm when context suggests it.
-                - Avoid excessive emojis.
-                - Return ONLY valid JSON.
+                if error:
+                    st.error(error)
 
-                Format:
-                {{
-                    "emojified_text": "original message with emojis"
-                }}
+                else:
 
-                Message: {text}
-                """
+                    data = parse_response(response)
 
-                response = ask_ai(prompt)
-                data = extract_json(response)
-
-                if data and data.get("emojified_text"):
-                    st.markdown("### Your emojified message 💗")
-
-                    st.markdown(
-                        f'<div class="result-box">'
-                        f'{data["emojified_text"]}'
-                        f'</div>',
-                        unsafe_allow_html=True
-                    )
-
-                    st.caption("Copy your message below:")
-
-                    st.code(
-                        data["emojified_text"],
-                        language=None
-                    )
+                    if data:
+                        display_result(
+                            data.get("emojified_text", "")
+                        )
 
 
-# ---------------- FEATURE 2: SARCASM ----------------
+# =====================================================
+# FEATURE 2: DECODE SARCASM
+# =====================================================
 
 with tab2:
 
@@ -257,167 +333,197 @@ with tab2:
 
     st.write(
         "Received a confusing message? "
-        "Let's understand what the person might mean."
+        "Let's understand its possible underlying tone."
     )
 
     sarcasm_text = st.text_area(
         "Paste the message",
-        placeholder="Example: Wow! You are always on time!",
-        height=120,
+        placeholder="Wow! You are always on time!",
+        height=130,
         key="sarcasm_input"
     )
 
     if st.button("Decode Message 🔍", key="sarcasm_btn"):
 
         if not sarcasm_text.strip():
+
             st.warning("Please enter a message!")
 
         else:
 
+            prompt = f"""
+You are an expert conversational tone analyzer.
+
+Analyze the following message.
+
+Understand:
+- Tenglish
+- Telugu
+- English
+- Informal conversations
+- Sarcasm
+- Teasing
+- Passive aggression
+- Genuine emotions.
+
+Return JSON ONLY:
+
+{{
+    "tone": "Sarcastic / Genuine / Ambiguous",
+    "meaning": "Possible intended meaning",
+    "explanation": "Short explanation",
+    "emojified_text": "Original message with suitable emojis"
+}}
+
+IMPORTANT:
+1. Do not assume every message is sarcastic.
+2. Consider the linguistic and emotional context.
+3. If the intention is unclear, choose Ambiguous.
+4. Never claim to know the sender's actual intention.
+5. Preserve the original message in emojified_text.
+6. Keep explanations short.
+
+MESSAGE:
+{sarcasm_text}
+"""
+
             with st.spinner("Reading between the lines... 👀"):
 
-                prompt = f"""
-                Analyze this message for sarcasm and hidden tone.
+                response, error = ask_ai(prompt)
 
-                Understand Tenglish, Telugu and English.
+                if error:
+                    st.error(error)
 
-                Return valid JSON with:
+                else:
 
-                {{
-                    "tone": "Sarcastic / Genuine / Ambiguous",
-                    "meaning": "Possible intended meaning",
-                    "explanation": "Short explanation",
-                    "emojified_text": "Original message with suitable emojis"
-                }}
+                    data = parse_response(response)
 
-                Important:
-                - Do not assume every message is sarcastic.
-                - Consider context and wording.
-                - If uncertain, use Ambiguous.
-                - Do not claim to know the sender's actual intentions.
-                - Preserve the original message in emojified_text.
+                    if data:
 
-                Message: {sarcasm_text}
-                """
+                        st.markdown("### 🔍 Message Analysis")
 
-                response = ask_ai(prompt)
-                data = extract_json(response)
+                        tone = data.get("tone", "Unknown")
 
-                if data:
+                        st.info(f"Detected tone: {tone}")
 
-                    st.markdown("### 🔍 Analysis")
+                        st.markdown("**Possible meaning:**")
 
-                    st.info(
-                        f"Detected tone: {data.get('tone', 'Unknown')}"
-                    )
+                        st.write(data.get("meaning", ""))
 
-                    st.markdown("**Possible meaning:**")
-                    st.write(data.get("meaning", ""))
+                        st.markdown("**Why this interpretation?**")
 
-                    st.markdown("**Why?**")
-                    st.write(data.get("explanation", ""))
+                        st.write(data.get("explanation", ""))
 
-                    st.markdown("**With emojis:**")
+                        st.markdown("**Emojified message:**")
 
-                    output = data.get("emojified_text", "")
-
-                    st.markdown(
-                        f'<div class="result-box">{output}</div>',
-                        unsafe_allow_html=True
-                    )
-
-                    st.code(output, language=None)
+                        display_result(
+                            data.get("emojified_text", "")
+                        )
 
 
-# ---------------- FEATURE 3: EMOJI REPLY ----------------
+# =====================================================
+# FEATURE 3: EMOJI REPLY GENERATOR
+# =====================================================
 
 with tab3:
 
     st.subheader("💬 Find the perfect response")
 
     st.write(
-        "Not sure how to respond? "
-        "Let MoodMirror suggest a reply."
+        "Not sure how to reply? "
+        "Let MoodMirror help you express yourself."
     )
 
     incoming_text = st.text_area(
         "What did they message you?",
-        placeholder="Example: Nuvvu nannu marchipoyava?",
-        height=120,
+        placeholder="Nuvvu nannu marchipoyava?",
+        height=130,
         key="reply_input"
     )
 
     if st.button("Generate Emoji Reply 💌", key="reply_btn"):
 
         if not incoming_text.strip():
+
             st.warning("Please enter their message!")
 
         else:
 
-            with st.spinner("Finding the right response... 💗"):
+            prompt = f"""
+You are MoodMirror, a friendly conversational reply assistant.
 
-                prompt = f"""
-                Generate three short, natural replies to this message.
+Understand Tenglish, Telugu and English.
 
-                Understand Tenglish, Telugu and English.
+Generate three natural replies to the message.
 
-                Each reply should have a different tone:
-                1. Friendly and casual.
-                2. Caring and sweet.
-                3. Funny and playful.
+Each reply must have a different personality:
 
-                Use natural Tenglish or English depending on
-                the original message.
+1. Friendly and casual.
+2. Caring and sweet.
+3. Funny and playful.
 
-                Include suitable emojis.
+RULES:
+- Match the language of the original message.
+- Use natural conversational Tenglish when appropriate.
+- Keep replies short.
+- Add suitable emojis.
+- Make replies sound human and natural.
+- Do not force romance or affection.
 
-                Return ONLY valid JSON:
+Return valid JSON ONLY:
 
-                {{
-                    "friendly": "reply",
-                    "caring": "reply",
-                    "playful": "reply"
-                }}
+{{
+    "friendly": "Friendly reply with emojis",
+    "caring": "Caring reply with emojis",
+    "playful": "Funny reply with emojis"
+}}
 
-                Message: {incoming_text}
-                """
+MESSAGE:
+{incoming_text}
+"""
 
-                response = ask_ai(prompt)
-                data = extract_json(response)
+            with st.spinner("Finding the perfect response... 💗"):
 
-                if data:
+                response, error = ask_ai(prompt)
 
-                    st.markdown("### 💌 Suggested replies")
+                if error:
+                    st.error(error)
 
-                    replies = [
-                        ("😊 Friendly", "friendly"),
-                        ("🥰 Caring", "caring"),
-                        ("😂 Playful", "playful")
-                    ]
+                else:
 
-                    for title, key in replies:
+                    data = parse_response(response)
 
-                        st.markdown(f"**{title}**")
+                    if data:
 
-                        reply = data.get(key, "")
+                        replies = [
+                            ("😊 Friendly", "friendly"),
+                            ("🥰 Caring", "caring"),
+                            ("😂 Playful", "playful")
+                        ]
 
-                        st.markdown(
-                            f'<div class="result-box">{reply}</div>',
-                            unsafe_allow_html=True
-                        )
+                        st.markdown("### 💌 Your suggested replies")
 
-                        st.code(reply, language=None)
+                        for title, key in replies:
+
+                            st.markdown(f"#### {title}")
+
+                            display_result(
+                                data.get(key, "")
+                            )
 
 
-# ---------------- FOOTER ----------------
+# =====================================================
+# FOOTER
+# =====================================================
 
 st.markdown("---")
 
 st.markdown(
     """
     <div style="text-align:center;color:#888;">
-        Made with 💜 by MoodMirror AI<br>
-        Understand emotions. Express yourself.
+        🪞 MoodMirror AI<br>
+        Understand emotions. Express yourself. 💜<br><br>
+        Made with love.
     </div>
     """,
     unsafe_allow_html=True
