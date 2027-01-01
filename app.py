@@ -2,7 +2,7 @@ import streamlit as st
 import requests
 import json
 import re
-
+import html
 # =====================================================
 # CONFIGURATION
 # =====================================================
@@ -194,6 +194,7 @@ def parse_response(response):
 # DISPLAY RESULT
 # =====================================================
 
+
 def display_result(text):
 
     if not isinstance(text, str) or not text.strip():
@@ -202,18 +203,32 @@ def display_result(text):
 
     st.markdown("### ✨ Your result")
 
+    safe_text = html.escape(text)
+
     st.markdown(
-        '<div class="result-box">',
+        f"""
+        <div style="
+            background-color: white;
+            padding: 22px;
+            border-radius: 16px;
+            border: 1px solid #e5d8f5;
+            font-size: 19px;
+            color: #49365e;
+            margin: 15px 0;
+            line-height: 1.6;
+            overflow-wrap: anywhere;
+        ">
+            {safe_text}
+        </div>
+        """,
         unsafe_allow_html=True
     )
 
-    st.write(text)
-
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    st.caption("Copy your message:")
+    st.caption("📋 Copy your message:")
 
     st.code(text, language=None)
+
+
 
 
 # =====================================================
